@@ -1,0 +1,28 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  # A push to main with a new card version releases that commit; other pushes do nothing.
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release a new card version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^ *const version = "\([0-9][0-9.]*\)";.*/\1/p' deye-battery-cards.js | head -n 1)
+          if [ -z "$version" ]; then echo "No card version found"; exit 1; fi
+          if gh release view "v$version" >/dev/null 2>&1; then echo "v$version is already released"; exit 0; fi
+          node --check deye-battery-cards.js
+          gh release create "v$version" --target "$GITHUB_SHA" \
+            --title "Deye-Battery-cards v$version" --generate-notes deye-battery-cards.js
