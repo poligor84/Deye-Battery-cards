@@ -8,7 +8,7 @@
   const lightTag = "deye-battery-light";
   if (customElements.get(cabinetTag)) return;
 
-  const version = "0.1.0";
+  const version = "0.1.1";
   const editorTag = "deye-battery-editor";
   const maxBatteries = 8;
   const maxSources = 2;
@@ -80,6 +80,7 @@
     return whole ? `${whole} год ${minutes % 60} хв` : `${minutes} хв`;
   }
 
+  const defaultName = (index) => `BMS 0${index + 1}`;
   const batteryEntities = (battery) => Object.fromEntries(
     Object.entries(suffixes).map(([key, suffix]) => [key, battery[key] || (battery.prefix ? battery.prefix + suffix : undefined)]),
   );
@@ -173,7 +174,7 @@
         .map((id) => id.slice(0, -suffixes.voltage.length))
         .filter((prefix) => hass.states[prefix + suffixes.power] && hass.states[prefix + suffixes.remaining])
         .slice(0, maxBatteries)
-        .map((prefix, index) => ({ name: `BMS 0${index + 1}`, prefix }));
+        .map((prefix, index) => ({ name: defaultName(index), prefix }));
       return { batteries: batteries.length ? batteries : [{ name: "BMS 01" }] };
     }
 
@@ -188,7 +189,7 @@
       if (batteries.length > maxBatteries) throw new Error(`Картка показує щонайбільше ${maxBatteries} батарей`);
       if (!Array.isArray(sources) || sources.length > maxSources) throw new Error(`У «sources» може бути щонайбільше ${maxSources} датчики`);
       this.batteries = batteries.map((battery, index) => {
-        return { name: battery.name || `BMS 0${index + 1}`, invert: Boolean(battery.invert), entities: { ...batteryEntities(battery), trueSoc: battery.true_soc } };
+        return { name: battery.name || defaultName(index), invert: Boolean(battery.invert), entities: { ...batteryEntities(battery), trueSoc: battery.true_soc } };
       });
       this.sources = sources;
       this.shownStates = undefined;
@@ -398,10 +399,13 @@
       const counter = (kind, title, count, min, max) => `<div class="count"><span>${title}</span>
         <button type="button" data-kind="${kind}" data-step="-1" aria-label="${title}: менше"${count <= min ? " disabled" : ""}>−</button><b>${count}</b>
         <button type="button" data-kind="${kind}" data-step="1" aria-label="${title}: більше"${count >= max ? " disabled" : ""}>+</button></div>`;
+      const arrows = (index, count) => `
+        <button type="button" data-move="-1" aria-label="Перемістити вище"${index === 0 ? " disabled" : ""}>↑</button>
+        <button type="button" data-move="1" aria-label="Перемістити нижче"${index === count - 1 ? " disabled" : ""}>↓</button>`;
       const sections = (kind, count) => Array.from({ length: count }, (_, index) => {
         const id = `${kind}-${index}`;
         const open = opened.has(id) || (isNew && kind === "battery" && index === 0);
-        return `<details id="${id}"${open ? " open" : ""}><summary></summary><ha-form></ha-form></details>`;
+        return `<details id="${id}"${open ? " open" : ""}><summary><span></span>${kind === "battery" ? arrows(index, count) : ""}</summary><ha-form></ha-form></details>`;
       }).join("");
       root.innerHTML = `<style>
           .count{display:flex;align-items:center;gap:8px;margin:16px 0 8px;font-size:16px;font-weight:500}
@@ -409,8 +413,9 @@
           button{width:44px;height:44px;border-radius:12px;border:1px solid var(--divider-color);background:none;color:var(--primary-text-color);font-size:22px;cursor:pointer}
           button:disabled{opacity:.35;cursor:default}
           details{border:1px solid var(--divider-color);border-radius:12px;margin-bottom:8px;padding:0 14px}
-          summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:500}
-          summary::after{content:"▾";margin-left:auto}details[open] summary::after{content:"▴"}
+          summary{min-height:56px;display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500}
+          summary span{flex:1;min-width:0;overflow-wrap:anywhere}summary button{width:40px;height:40px;font-size:18px;flex:none}
+          summary::after{content:"▾";width:20px;text-align:center}details[open] summary::after{content:"▴"}
           details[open]{padding-bottom:14px}ha-form{display:block}p{margin:0 0 8px;color:var(--secondary-text-color);font-size:14px}
         </style>
         ${counter("batteries", "Кількість батарей", batteryCount, 1, maxBatteries)}
@@ -419,11 +424,17 @@
         ${counter("sources", "Додаткові джерела", sourceCount, 0, maxSources)}
         <p>Показуються внизу картки, наприклад MPPT або інвертор.</p>
         ${sections("source", sourceCount)}`;
-      for (const button of root.querySelectorAll("button")) {
+      for (const button of root.querySelectorAll(".count button")) {
         button.addEventListener("click", () => this.resize(button.dataset.kind, Number(button.dataset.step)));
       }
       for (const details of root.querySelectorAll("details")) {
         const [kind, index] = details.id.split("-");
+        for (const button of details.querySelectorAll("[data-move]")) {
+          button.addEventListener("click", (event) => {
+            event.preventDefault(); // a click inside the summary must not open or close the section
+            this.move(Number(index), Number(button.dataset.move));
+          });
+        }
         const form = details.querySelector("ha-form");
         form.computeLabel = ({ name }) => editorLabels[name] ?? name;
         form.schema = editorSchemas[kind];
@@ -436,7 +447,7 @@
 
     fill(id, title, name, data) {
       const details = this.shadowRoot.getElementById(id);
-      details.querySelector("summary").textContent = name ? `${title}: ${name}` : title;
+      details.querySelector("summary span").textContent = name ? `${title}: ${name}` : title;
       const form = details.querySelector("ha-form");
       form.hass = this._hass;
       form.data = data;
@@ -447,8 +458,20 @@
       this.removed ??= { batteries: [], sources: [] };
       // A removed item comes back with its sensors if the count is raised again.
       if (step < 0) this.removed[kind].push(items.pop());
-      else items.push(this.removed[kind].pop() ?? (kind === "batteries" ? { name: `BMS 0${items.length + 1}` } : { name: "" }));
+      else items.push(this.removed[kind].pop() ?? (kind === "batteries" ? { name: defaultName(items.length) } : { name: "" }));
       this.save({ ...this.config, [kind]: items });
+    }
+
+    move(index, step) {
+      const target = index + step;
+      const items = [...this.config.batteries];
+      if (!items[index] || !items[target]) return;
+      // Default names are position numbers, so they stay in place; names the person chose move along.
+      const moved = (item, from, to) => (!item.name || item.name === defaultName(from) ? { ...item, name: defaultName(to) } : item);
+      [items[index], items[target]] = [moved(items[target], target, index), moved(items[index], index, target)];
+      const [here, there] = [index, target].map((position) => this.shadowRoot.getElementById(`battery-${position}`));
+      [here.open, there.open] = [there.open, here.open];
+      this.save({ ...this.config, batteries: items });
     }
 
     change(kind, index, value) {
