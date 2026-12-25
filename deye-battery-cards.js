@@ -8,7 +8,7 @@
   const lightTag = "deye-battery-light";
   if (customElements.get(cabinetTag)) return;
 
-  const version = "0.1.3";
+  const version = "0.1.4";
   const editorTag = "deye-battery-editor";
   const maxBatteries = 8;
   const maxSources = 4; // the cabinet shows two in the header and two on the footer screen
@@ -196,7 +196,7 @@
   const editorSchemas = {
     battery: [
       { name: "name", selector: { text: {} } },
-      ...["voltage", "current", "power", "remaining", "capacity", "true_soc"].map(sensorField),
+      ...["voltage", "current", "power", "remaining", "capacity", "true_soc", "soc"].map(sensorField),
       ...Object.keys(permissions).map((name) => ({ name, selector: { entity: { filter: { domain: ["switch", "binary_sensor", "input_boolean", "sensor"] } } } })),
       { name: "invert", selector: { boolean: {} } },
     ],
@@ -213,6 +213,7 @@
     remaining: "Залишок ємності, Ah",
     capacity: "Повна ємність, Ah",
     true_soc: "True SOC, % (необов'язково)",
+    soc: "Відсоток від BMS, % (необов'язково)",
     entity: "Датчик потужності, W",
     invert: "Поміняти знак заряду й розряду",
   };
@@ -240,7 +241,7 @@
       if (batteries.length > maxBatteries) throw new Error(`Картка показує щонайбільше ${maxBatteries} батарей`);
       if (!Array.isArray(sources) || sources.length > maxSources) throw new Error(`У «sources» може бути щонайбільше ${maxSources} датчики`);
       this.batteries = batteries.map((battery, index) => {
-        return { name: battery.name || defaultName(index), invert: Boolean(battery.invert), settings: battery, entities: { ...batteryEntities(battery), trueSoc: battery.true_soc } };
+        return { name: battery.name || defaultName(index), invert: Boolean(battery.invert), settings: battery, entities: { ...batteryEntities(battery), trueSoc: battery.true_soc, bmsSoc: battery.soc } };
       });
       this.sources = sources;
       this.shownStates = undefined;
@@ -280,13 +281,16 @@
           if (known(values.current)) values.current = -values.current;
           if (known(values.power)) values.power = -values.power;
         }
-        const soc = known(values.remaining, values.capacity) && values.capacity > 0 ? (values.remaining / values.capacity) * 100 : null;
-        return { name, entities, ...values, soc, hours: hoursLeft(values), allowed: this.allowed(this.permissionIds[index]) };
+        const measured = known(values.remaining, values.capacity) && values.capacity > 0;
+        const bmsSoc = entities.bmsSoc ? values.bmsSoc : measured ? (values.remaining / values.capacity) * 100 : null;
+        // True SOC leads when it is set; a silent sensor shows as a dash instead of quietly passing for the other one.
+        const soc = entities.trueSoc ? values.trueSoc : bmsSoc;
+        return { name, entities, ...values, measured, soc, secondSoc: entities.trueSoc ? bmsSoc : null, hours: hoursLeft(values), allowed: this.allowed(this.permissionIds[index]) };
       });
       const list = (key, from = batteries) => from.map((battery) => battery[key]).filter((value) => value !== null);
       const sum = (values) => (values.length ? values.reduce((a, b) => a + b, 0) : null);
       const voltages = list("voltage");
-      const measured = batteries.filter((battery) => battery.soc !== null);
+      const measured = batteries.filter((battery) => battery.measured);
       const total = {
         voltage: voltages.length ? sum(voltages) / voltages.length : null,
         spread: voltages.length > 1 ? Math.max(...voltages) - Math.min(...voltages) : null,
@@ -373,7 +377,7 @@
         const wayColor = colorOf(palette, battery.power);
         return `<g data-entity="${escapeHtml(battery.entities.power ?? "")}"><rect x="62" y="${y + 11}" width="326" height="86" fill="transparent"/>
           ${text(74, y + 45, 29, color, battery.soc === null ? "—" : `${format(battery.soc)}%`, "start", 700)}
-          ${text(74, y + 64, 13, soft, battery.trueSoc === null ? "" : `True ${format(battery.trueSoc)}%`)}
+          ${text(74, y + 64, 13, soft, battery.secondSoc === null ? "" : `BMS ${format(battery.secondSoc)}%`)}
           ${text(154, y + 31, 16, "#fff", escapeHtml(battery.name), "start", 500)}
           ${text(378, y + 31, 14, wayColor, `${stateText[way]} ${formatHours(battery.hours)}`.trim(), "end", 500)}
           ${text(154, y + 52, 15, "#dbe4ec", `${format(battery.voltage, 2)} V`)}
@@ -446,7 +450,7 @@
         return `<div class="battery${battery.allowed.length ? " tall" : ""}" style="--allowed-on:${palette.charge};--allowed-blocked:${palette.discharge}" data-entity="${escapeHtml(battery.entities.power ?? "")}">
           <svg viewBox="0 0 44 64"><rect x="15" y="1" width="14" height="6" rx="2" fill="#aab5bf"/><rect x="5" y="6" width="34" height="56" rx="8" fill="#aab5bf33" stroke="#aab5bf" stroke-width="2"/><rect x="10" y="${(57 - height).toFixed(1)}" width="24" height="${height.toFixed(1)}" rx="${Math.min(4, height / 2).toFixed(1)}" fill="${color}"${state === "charge" ? ' class="led"' : ""}/></svg>
           <div class="name"><b>${escapeHtml(battery.name)}</b> <span class="muted">${format(battery.remaining)} / ${format(battery.capacity)} Ah</span></div>
-          <div class="right"><b>${battery.soc === null ? "—" : `${format(battery.soc)}%`}</b> <span class="muted">${battery.trueSoc === null ? "" : `True ${format(battery.trueSoc)}%`}</span></div>
+          <div class="right"><b>${battery.soc === null ? "—" : `${format(battery.soc)}%`}</b> <span class="muted">${battery.secondSoc === null ? "" : `BMS ${format(battery.secondSoc)}%`}</span></div>
           <div class="values"><span>${format(battery.voltage, 2)} V</span><span>${format(battery.current, 2)} A</span><b style="color:${wayColor}">${format(battery.power)} W</b></div>
           <div class="right" style="color:${wayColor}"><span class="${time ? "state-word" : ""}">${stateText[state]} </span>${time || " "}</div>
           ${battery.allowed.length ? `<div class="allowed">${battery.allowed.map(({ entity, label, mood, text }) => `<span class="${mood}" data-entity="${escapeHtml(entity)}">${label} <b>${text}</b></span>`).join("")}</div>` : ""}</div>`;
@@ -581,7 +585,7 @@
       const item = Object.fromEntries(Object.entries(value).filter(([, setting]) => setting !== undefined && setting !== "" && setting !== false && setting !== null));
       if (kind === "battery" && item.voltage && item.voltage !== before.voltage && item.voltage.endsWith(suffixes.voltage)) {
         const prefix = item.voltage.slice(0, -suffixes.voltage.length);
-        for (const [sensor, suffix] of Object.entries(suffixes)) if (this._hass.states[prefix + suffix]) item[sensor] = prefix + suffix;
+        for (const [sensor, suffix] of Object.entries({ ...suffixes, soc: "_state_of_charge" })) if (this._hass.states[prefix + suffix]) item[sensor] = prefix + suffix;
       }
       items[index] = item;
       this.save({ ...this.config, [key]: items });
