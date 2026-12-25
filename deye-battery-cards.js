@@ -455,8 +455,8 @@
         ${text(58, 140, 15, soft, goalText[direction(total.power)])}
         ${text(58, 159, 16, "#fff", formatHours(total.hours), "start", 500)}
         ${batteries.length > 1 ? text(middle, 140, 15, soft, "Різниця", "middle") + text(middle, 159, 16, "#fff", `${format(total.spread, 2)} V`, "middle", 500) : ""}
-        ${text(424, 140, 15, soft, "Напруга · струм", "end")}
-        ${text(424, 159, 16, "#fff", `${format(total.voltage, 2)} V · ${format(total.current, Math.abs(total.current ?? 0) >= 100 ? 1 : 2)} A`, "end", 500)}
+        ${text(362, 140, 15, soft, "Напруга · струм", "middle")}
+        ${text(362, 159, 16, "#fff", `${format(total.voltage, 2)} V · ${format(total.current, Math.abs(total.current ?? 0) >= 100 ? 1 : 2)} A`, "middle", 500)}
         ${head}${slots}${extra}
       </svg>`;
     }
