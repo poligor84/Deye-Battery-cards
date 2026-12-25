@@ -8,7 +8,7 @@
   const lightTag = "deye-battery-light";
   if (customElements.get(cabinetTag)) return;
 
-  const version = "0.1.4";
+  const version = "0.1.5";
   const editorTag = "deye-battery-editor";
   const maxBatteries = 8;
   const maxSources = 4; // the cabinet shows two in the header and two on the footer screen
@@ -69,6 +69,7 @@
     const text = Math.abs(value).toFixed(digits);
     return (value < 0 && Number(text) ? "−" : "") + text;
   }
+  const formatEnergy = (kwh) => (kwh === null ? "" : `${format(kwh, 1)} кВт·год`);
   const formatTotalWatts = (watts) => format(watts, known(watts) && Math.abs(watts) < 100 ? 1 : 0);
 
   function hoursLeft({ remaining, capacity, voltage, power }) {
@@ -160,7 +161,8 @@
     .battery .values{display:flex;gap:10px;flex-wrap:wrap}
     .battery .values b{font-size:14px}
     .battery .name{overflow-wrap:anywhere}
-    .battery .muted,.battery .values span{white-space:nowrap}
+    .battery .muted,.battery .values span,.energy{white-space:nowrap}
+    .energy{font-size:14px;font-weight:500}
     .sources{display:grid;grid-template-columns:repeat(var(--columns),minmax(0,1fr));gap:12px}
     .foot{padding-top:14px}
     .source{min-width:0;background:color-mix(in srgb,var(--primary-text-color) 5%,transparent);border-radius:12px;padding:10px 14px}
@@ -285,7 +287,9 @@
         const bmsSoc = entities.bmsSoc ? values.bmsSoc : measured ? (values.remaining / values.capacity) * 100 : null;
         // True SOC leads when it is set; a silent sensor shows as a dash instead of quietly passing for the other one.
         const soc = entities.trueSoc ? values.trueSoc : bmsSoc;
-        return { name, entities, ...values, measured, soc, secondSoc: entities.trueSoc ? bmsSoc : null, hours: hoursLeft(values), allowed: this.allowed(this.permissionIds[index]) };
+        // Energy left at the present voltage, the same estimate the time left is based on.
+        const energy = known(values.remaining, values.voltage) ? (values.remaining * values.voltage) / 1000 : null;
+        return { name, entities, ...values, energy, measured, soc, secondSoc: entities.trueSoc ? bmsSoc : null, hours: hoursLeft(values), allowed: this.allowed(this.permissionIds[index]) };
       });
       const list = (key, from = batteries) => from.map((battery) => battery[key]).filter((value) => value !== null);
       const sum = (values) => (values.length ? values.reduce((a, b) => a + b, 0) : null);
@@ -344,7 +348,7 @@
       const text = (x, y, size, color, content, anchor = "start", weight = 400) =>
         `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" text-anchor="${anchor}" font-weight="${weight}">${content}</text>`;
       const leds = (y, battery, color) => {
-        const count = 24, left = 74, gap = 3, width = (304 - gap * (count - 1)) / count;
+        const count = 17, left = 74, gap = 3, width = (212 - gap * (count - 1)) / count;
         const lit = battery.soc === null ? 0 : Math.max(1, Math.round((Math.min(battery.soc, 100) / 100) * count));
         const way = direction(battery.power);
         const moving = way === "charge" || way === "discharge";
@@ -385,7 +389,8 @@
           ${text(378, y + 52, 16, wayColor, `${format(battery.power)} W`, "end", 700)}
           ${text(154, y + 71, 14, soft, `${format(battery.remaining)} / ${format(battery.capacity)} Ah`)}
           ${pills(battery, y + 58)}
-          ${leds(y + 80, battery, color)}</g>`;
+          ${leds(y + 80, battery, color)}
+          ${text(378, y + 89, 14, "#fff", formatEnergy(battery.energy), "end", 500)}</g>`;
       }).join("");
       // Two sources stand in the header; the footer screen appears only when there are more.
       const headSources = sources.slice(0, 2);
@@ -449,7 +454,7 @@
         const time = formatHours(battery.hours);
         return `<div class="battery${battery.allowed.length ? " tall" : ""}" style="--allowed-on:${palette.charge};--allowed-blocked:${palette.discharge}" data-entity="${escapeHtml(battery.entities.power ?? "")}">
           <svg viewBox="0 0 44 64"><rect x="15" y="1" width="14" height="6" rx="2" fill="#aab5bf"/><rect x="5" y="6" width="34" height="56" rx="8" fill="#aab5bf33" stroke="#aab5bf" stroke-width="2"/><rect x="10" y="${(57 - height).toFixed(1)}" width="24" height="${height.toFixed(1)}" rx="${Math.min(4, height / 2).toFixed(1)}" fill="${color}"${state === "charge" ? ' class="led"' : ""}/></svg>
-          <div class="name"><b>${escapeHtml(battery.name)}</b> <span class="muted">${format(battery.remaining)} / ${format(battery.capacity)} Ah</span></div>
+          <div class="name"><b>${escapeHtml(battery.name)}</b> <span class="muted">${format(battery.remaining)} / ${format(battery.capacity)} Ah</span>${battery.energy === null ? "" : ` <span class="energy">${formatEnergy(battery.energy)}</span>`}</div>
           <div class="right"><b>${battery.soc === null ? "—" : `${format(battery.soc)}%`}</b> <span class="muted">${battery.secondSoc === null ? "" : `BMS ${format(battery.secondSoc)}%`}</span></div>
           <div class="values"><span>${format(battery.voltage, 2)} V</span><span>${format(battery.current, 2)} A</span><b style="color:${wayColor}">${format(battery.power)} W</b></div>
           <div class="right" style="color:${wayColor}"><span class="${time ? "state-word" : ""}">${stateText[state]} </span>${time || " "}</div>
