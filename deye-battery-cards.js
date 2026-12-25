@@ -398,6 +398,7 @@
       }).join("");
 
       const totalColor = colorOf(palette, total.power);
+      const amps = Math.abs(total.current ?? 0);
       const slots = batteries.map((battery, index) => {
         const y = 192 + index * 118;
         const color = levelColor(palette, battery.soc);
@@ -455,8 +456,10 @@
         ${text(58, 140, 15, soft, goalText[direction(total.power)])}
         ${text(58, 159, 16, "#fff", formatHours(total.hours), "start", 500)}
         ${batteries.length > 1 ? text(middle, 140, 15, soft, "Різниця", "middle") + text(middle, 159, 16, "#fff", `${format(total.spread, 2)} V`, "middle", 500) : ""}
-        ${text(362, 140, 15, soft, "Напруга · струм", "middle")}
-        ${text(362, 159, 16, "#fff", `${format(total.voltage, 2)} V · ${format(total.current, Math.abs(total.current ?? 0) >= 100 ? 1 : 2)} A`, "middle", 500)}
+        ${text(331, 140, 15, soft, "Напруга", "middle")}
+        ${text(331, 159, 16, "#fff", `${format(total.voltage, 2)} V`, "middle", 500)}
+        ${text(397, 140, 15, soft, "Струм", "middle")}
+        ${text(397, 159, 16, "#fff", `${format(total.current, amps >= 99.95 ? 0 : amps >= 9.995 ? 1 : 2)} A`, "middle", 500)}
         ${head}${slots}${extra}
       </svg>`;
     }
