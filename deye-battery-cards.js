@@ -70,6 +70,16 @@
     return (value < 0 && Number(text) ? "−" : "") + text;
   }
   const formatEnergy = ({ energy, fullEnergy }) => (energy === null ? "" : `${format(energy, 1)}${fullEnergy === null ? "" : ` / ${format(fullEnergy, 1)}`} кВт·год`);
+  // The battery's own full energy in kWh: the chosen entity, or the only "…capac…" setting named like its True SOC sensor.
+  function fullEnergyEntity(battery, states) {
+    if (battery.full_energy) return battery.full_energy;
+    const name = battery.true_soc?.match(/^sensor\.(.+_)true_soc$/)?.[1];
+    if (!name) return undefined;
+    const found = Object.keys(states).filter((id) =>
+      /^(input_number|number|sensor)\./.test(id) && id.slice(id.indexOf(".") + 1).startsWith(`${name}capac`) && states[id].attributes?.unit_of_measurement === "kWh");
+    return found.length === 1 ? found[0] : undefined;
+  }
+
   const formatTotalWatts = (watts) => format(watts, known(watts) && Math.abs(watts) < 100 ? 1 : 0);
 
   function hoursLeft({ remaining, capacity, voltage, power }) {
@@ -199,6 +209,7 @@
     battery: [
       { name: "name", selector: { text: {} } },
       ...["voltage", "current", "power", "remaining", "capacity", "true_soc", "soc"].map(sensorField),
+      { name: "full_energy", selector: { entity: { filter: { domain: ["input_number", "number", "sensor"] } } } },
       ...Object.keys(permissions).map((name) => ({ name, selector: { entity: { filter: { domain: ["switch", "binary_sensor", "input_boolean", "sensor"] } } } })),
       { name: "invert", selector: { boolean: {} } },
     ],
@@ -216,6 +227,7 @@
     capacity: "Повна ємність, Ah",
     true_soc: "True SOC, % (необов'язково)",
     soc: "Відсоток від BMS, % (необов'язково)",
+    full_energy: "Повний об'єм, кВт·год (необов'язково)",
     entity: "Датчик потужності, W",
     invert: "Поміняти знак заряду й розряду",
   };
@@ -262,7 +274,7 @@
       const state = id ? this._hass.states[id] : undefined;
       const text = state?.state;
       if (text === undefined || text.trim() === "" || !Number.isFinite(Number(text))) return null;
-      return Number(text) * (state.attributes?.unit_of_measurement === "kW" ? 1000 : 1);
+      return Number(text) * ({ kW: 1000, Wh: 0.001 }[state.attributes?.unit_of_measurement] ?? 1);
     }
 
     // Permissions that have an entity, in a fixed order; "on" is null while the entity gives no answer.
@@ -287,10 +299,11 @@
         const bmsSoc = entities.bmsSoc ? values.bmsSoc : measured ? (values.remaining / values.capacity) * 100 : null;
         // True SOC leads when it is set; a silent sensor shows as a dash instead of quietly passing for the other one.
         const soc = entities.trueSoc ? values.trueSoc : bmsSoc;
-        // Energy left and full energy at the present voltage, the same estimate the time left is based on.
+        const fullId = this.fullEnergyIds[index];
         const toEnergy = (ampHours) => (known(ampHours, values.voltage) ? (ampHours * values.voltage) / 1000 : null);
-        const energy = toEnergy(values.remaining);
-        const fullEnergy = toEnergy(values.capacity);
+        // Without its own full energy the battery's kWh are only an estimate at the present voltage.
+        const fullEnergy = fullId ? this.number(fullId) : toEnergy(values.capacity);
+        const energy = !fullId ? toEnergy(values.remaining) : known(fullEnergy, soc) ? (fullEnergy * soc) / 100 : null;
         return { name, entities, ...values, energy, fullEnergy, measured, soc, secondSoc: entities.trueSoc ? bmsSoc : null, hours: hoursLeft(values), allowed: this.allowed(this.permissionIds[index]) };
       });
       const list = (key, from = batteries) => from.map((battery) => battery[key]).filter((value) => value !== null);
@@ -317,7 +330,8 @@
     render() {
       if (!this._hass || !this.batteries) return;
       this.permissionIds = this.batteries.map(({ settings }) => permissionEntities(settings, this._hass.states));
-      const ids = [...this.batteries.flatMap(({ entities }) => Object.values(entities)), ...this.permissionIds.flatMap(Object.values), ...this.sources.map(({ entity }) => entity)];
+      this.fullEnergyIds = this.batteries.map(({ settings }) => fullEnergyEntity(settings, this._hass.states));
+      const ids = [...this.batteries.flatMap(({ entities }) => Object.values(entities)), ...this.fullEnergyIds, ...this.permissionIds.flatMap(Object.values), ...this.sources.map(({ entity }) => entity)];
       const dark = Boolean(this._hass.themes?.darkMode);
       const states = [dark, ...ids.map((id) => this._hass.states[id]?.state)].join("|");
       if (states === this.shownStates) return;
