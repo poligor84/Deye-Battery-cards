@@ -8,7 +8,7 @@
   const lightTag = "deye-battery-light";
   if (customElements.get(cabinetTag)) return;
 
-  const version = "0.1.7";
+  const version = "0.1.8";
   const editorTag = "deye-battery-editor";
   const maxBatteries = 8;
   const maxSources = 4; // the cabinet shows two in the header and two on the footer screen
@@ -84,6 +84,10 @@
       /^(input_number|number|sensor)\./.test(id) && id.slice(id.indexOf(".") + 1).startsWith(`${name}capac`) && states[id].attributes?.unit_of_measurement === "kWh");
     return found.length === 1 ? found[0] : undefined;
   }
+
+  // The voltage the inverter itself measures: the chosen sensor, or the usual Deye one when it exists.
+  const deyeVoltage = "sensor.deye_battery_voltage";
+  const inverterVoltageEntity = ({ inverter_voltage }, states) => inverter_voltage || (states[deyeVoltage] ? deyeVoltage : undefined);
 
   const formatTotalWatts = (watts) => format(watts, known(watts) && Math.abs(watts) < 100 ? 1 : 0);
 
@@ -220,7 +224,9 @@
     ],
     source: [{ name: "name", selector: { text: {} } }, sensorField("entity"), { name: "invert", selector: { boolean: {} } }],
   };
+  const inverterSchema = [sensorField("inverter_voltage")];
   const editorLabels = {
+    inverter_voltage: "Напруга батареї від інвертора Deye, V",
     name: "Назва",
     charge: "Заряд дозволено (необов'язково)",
     discharge: "Розряд дозволено (необов'язково)",
@@ -262,6 +268,7 @@
         return { name: battery.name || defaultName(index), invert: Boolean(battery.invert), settings: battery, entities: { ...batteryEntities(battery), trueSoc: battery.true_soc, bmsSoc: battery.soc } };
       });
       this.sources = sources;
+      this.settings = config;
       this.shownStates = undefined;
       this.render();
     }
@@ -317,6 +324,7 @@
       const withEnergy = batteries.filter((battery) => known(battery.energy, battery.fullEnergy));
       const total = {
         voltage: voltages.length ? sum(voltages) / voltages.length : null,
+        inverterVoltage: this.number(this.inverterVoltageId),
         spread: voltages.length > 1 ? Math.max(...voltages) - Math.min(...voltages) : null,
         current: sum(list("current")),
         power: sum(list("power")),
@@ -338,7 +346,8 @@
       if (!this._hass || !this.batteries) return;
       this.permissionIds = this.batteries.map(({ settings }) => permissionEntities(settings, this._hass.states));
       this.fullEnergyIds = this.batteries.map(({ settings }) => fullEnergyEntity(settings, this._hass.states));
-      const ids = [...this.batteries.flatMap(({ entities }) => Object.values(entities)), ...this.fullEnergyIds, ...this.permissionIds.flatMap(Object.values), ...this.sources.map(({ entity }) => entity)];
+      this.inverterVoltageId = inverterVoltageEntity(this.settings, this._hass.states);
+      const ids = [...this.batteries.flatMap(({ entities }) => Object.values(entities)), ...this.fullEnergyIds, ...this.permissionIds.flatMap(Object.values), this.inverterVoltageId, ...this.sources.map(({ entity }) => entity)];
       const dark = Boolean(this._hass.themes?.darkMode);
       const states = [dark, ...ids.map((id) => this._hass.states[id]?.state)].join("|");
       if (states === this.shownStates) return;
@@ -354,6 +363,12 @@
       const next = [...document.importNode(template.content, true).childNodes];
       if (card.childNodes.length !== next.length) card.replaceChildren(...next);
       else [...card.childNodes].forEach((child, index) => morph(child, next[index]));
+    }
+
+    // Next to the average voltage: the inverter's own voltage, or how far the batteries are apart when there is no such sensor.
+    thirdFigure({ inverterVoltage, spread }) {
+      if (this.inverterVoltageId) return { short: "Deye", label: "напруга Deye", value: inverterVoltage };
+      return spread === null ? null : { short: "Різниця", label: "різниця напруг", value: spread };
     }
 
     onTap(event) {
@@ -398,6 +413,7 @@
 
       const totalColor = colorOf(palette, total.power);
       const amps = Math.abs(total.current ?? 0);
+      const third = this.thirdFigure(total);
       const slots = batteries.map((battery, index) => {
         const y = 192 + index * 118;
         const color = levelColor(palette, battery.soc);
@@ -454,7 +470,7 @@
         ${text(424, 117, 13.5, "#fff", formatEnergy(total), "end", 500)}
         ${text(58, 140, 15, soft, goalText[direction(total.power)])}
         ${text(58, 159, 16, "#fff", formatHours(total.hours), "start", 500)}
-        ${batteries.length > 1 ? text(middle, 140, 15, soft, "Різниця", "middle") + text(middle, 159, 16, "#fff", `${format(total.spread, 2)} V`, "middle", 500) : ""}
+        ${third ? `<g data-entity="${escapeHtml(this.inverterVoltageId ?? "")}">${text(middle, 140, 15, soft, third.short, "middle")}${text(middle, 159, 16, "#fff", `${format(third.value, 2)} V`, "middle", 500)}</g>` : ""}
         ${text(331, 140, 15, soft, "Напруга", "middle")}
         ${text(331, 159, 16, "#fff", `${format(total.voltage, 2)} V`, "middle", 500)}
         ${text(397, 140, 15, soft, "Струм", "middle")}
@@ -474,7 +490,8 @@
       const way = direction(total.power);
       const ringText = (y, size, content, tone, weight = 400) =>
         `<text x="60" y="${y}" font-size="${size}" font-weight="${weight}" text-anchor="middle" fill="var(--${tone}-text-color)">${content}</text>`;
-      const figure = (value, label) => `<span class="muted"><b>${value}</b>${label}</span>`;
+      const third = this.thirdFigure(total);
+      const figure = (value, label, entity = "") => `<span class="muted" data-entity="${escapeHtml(entity)}"><b>${value}</b>${label}</span>`;
       const rows = batteries.map((battery) => {
         const color = levelColor(palette, battery.soc);
         const wayColor = colorOf(palette, battery.power);
@@ -497,7 +514,7 @@
           ${ringText(total.energy === null ? 64 : 50, 28, total.soc === null ? "—" : `${format(total.soc)}%`, "primary", 700)}${ringText(total.energy === null ? 80 : 65, 9.5, `${format(total.remaining)} / ${format(total.capacity)} Ah`, "secondary")}
           ${total.energy === null ? "" : ringText(80, 11, energyNumbers(total), "primary", 700) + ringText(91, 9.5, "кВт·год", "secondary")}</svg>
           <div class="summary"><div class="watts${long ? " long" : ""}">${formatTotalWatts(total.power)} W</div><span class="chip" style="color:${colorOf(palette, total.power)}">${stateText[way]}</span><div class="muted">${goalText[way]}</div><div class="time">${formatHours(total.hours) || " "}</div></div>${tiles(headSources, "head", headSources.length)}</div>
-        <div class="totals">${figure(`${format(total.voltage, 2)} V`, "середня напруга")}${figure(`${format(total.current, 2)} A`, "загальний струм")}${batteries.length > 1 ? figure(`${format(total.spread, 2)} V`, "різниця напруг") : ""}</div>
+        <div class="totals">${figure(`${format(total.voltage, 2)} V`, "середня напруга")}${figure(`${format(total.current, 2)} A`, "загальний струм")}${third ? figure(`${format(third.value, 2)} V`, third.label, this.inverterVoltageId) : ""}</div>
         ${rows}
         ${tiles(footSources, "foot", footSources.length)}`;
     }
@@ -529,6 +546,9 @@
         this.fill(`battery-${index}`, `Батарея ${index + 1}`, battery.name, { ...own, ...found });
       });
       sources.forEach((source, index) => this.fill(`source-${index}`, `Джерело ${index + 1}`, source.name, source));
+      const form = this.shadowRoot.getElementById("inverter");
+      form.hass = this._hass;
+      form.data = { inverter_voltage: inverterVoltageEntity(this.config, this._hass.states) };
     }
 
     build(batteryCount, sourceCount) {
@@ -562,7 +582,17 @@
         ${sections("battery", batteryCount)}
         ${counter("sources", "Додаткові джерела", sourceCount, 0, maxSources)}
         <p>Наприклад MPPT або інвертор. У 3D-шафі перші два стоять угорі, а для наступних з'являється нижній екран.</p>
-        ${sections("source", sourceCount)}`;
+        ${sections("source", sourceCount)}
+        <ha-form id="inverter"></ha-form>`;
+      const inverter = root.getElementById("inverter");
+      inverter.computeLabel = ({ name }) => editorLabels[name] ?? name;
+      inverter.schema = inverterSchema;
+      inverter.addEventListener("value-changed", (event) => {
+        event.stopPropagation();
+        const { inverter_voltage: _, ...config } = this.config;
+        const chosen = event.detail.value.inverter_voltage;
+        this.save(chosen ? { ...config, inverter_voltage: chosen } : config);
+      });
       for (const button of root.querySelectorAll(".count button")) {
         button.addEventListener("click", () => this.resize(button.dataset.kind, Number(button.dataset.step)));
       }
