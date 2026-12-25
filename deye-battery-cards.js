@@ -87,11 +87,12 @@
 
   const formatTotalWatts = (watts) => format(watts, known(watts) && Math.abs(watts) < 100 ? 1 : 0);
 
-  function hoursLeft({ remaining, capacity, voltage, power }) {
-    if (!known(remaining, capacity, voltage, power)) return null;
+  // From the same kWh the card shows, so the time agrees with True SOC when the battery has it.
+  function hoursLeft({ energy, fullEnergy, power }) {
+    if (!known(energy, fullEnergy, power)) return null;
     const way = direction(power);
-    if (way === "charge") return (Math.max(0, capacity - remaining) * voltage) / power;
-    if (way === "discharge") return (remaining * voltage) / -power;
+    if (way === "charge") return (Math.max(0, fullEnergy - energy) * 1000) / power;
+    if (way === "discharge") return (energy * 1000) / -power;
     return null;
   }
 
@@ -307,7 +308,7 @@
         // Without its own full energy the battery's kWh are only an estimate at the present voltage.
         const fullEnergy = fullId ? this.number(fullId) : toEnergy(values.capacity);
         const energy = !fullId ? toEnergy(values.remaining) : known(fullEnergy, soc) ? (fullEnergy * soc) / 100 : null;
-        return { name, entities, ...values, energy, fullEnergy, measured, soc, secondSoc: entities.trueSoc ? bmsSoc : null, hours: hoursLeft(values), allowed: this.allowed(this.permissionIds[index]) };
+        return { name, entities, ...values, energy, fullEnergy, measured, soc, secondSoc: entities.trueSoc ? bmsSoc : null, hours: hoursLeft({ energy, fullEnergy, power: values.power }), allowed: this.allowed(this.permissionIds[index]) };
       });
       const list = (key, from = batteries) => from.map((battery) => battery[key]).filter((value) => value !== null);
       const sum = (values) => (values.length ? values.reduce((a, b) => a + b, 0) : null);
