@@ -8,7 +8,7 @@
   const lightTag = "deye-battery-light";
   if (customElements.get(cabinetTag)) return;
 
-  const version = "0.1.6";
+  const version = "0.1.7";
   const editorTag = "deye-battery-editor";
   const maxBatteries = 8;
   const maxSources = 4; // the cabinet shows two in the header and two on the footer screen
@@ -214,7 +214,6 @@
     battery: [
       { name: "name", selector: { text: {} } },
       ...["voltage", "current", "power", "remaining", "capacity", "true_soc", "soc"].map(sensorField),
-      { name: "full_energy", selector: { entity: { filter: { domain: ["input_number", "number", "sensor"] } } } },
       ...Object.keys(permissions).map((name) => ({ name, selector: { entity: { filter: { domain: ["switch", "binary_sensor", "input_boolean", "sensor"] } } } })),
       { name: "invert", selector: { boolean: {} } },
     ],
@@ -232,7 +231,6 @@
     capacity: "Повна ємність, Ah",
     true_soc: "True SOC, % (необов'язково)",
     soc: "Відсоток від BMS, % (необов'язково)",
-    full_energy: "Повний об'єм, кВт·год (необов'язково)",
     entity: "Датчик потужності, W",
     invert: "Поміняти знак заряду й розряду",
   };
