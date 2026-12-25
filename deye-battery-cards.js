@@ -8,7 +8,7 @@
   const lightTag = "deye-battery-light";
   if (customElements.get(cabinetTag)) return;
 
-  const version = "0.1.5";
+  const version = "0.1.6";
   const editorTag = "deye-battery-editor";
   const maxBatteries = 8;
   const maxSources = 4; // the cabinet shows two in the header and two on the footer screen
@@ -69,7 +69,12 @@
     const text = Math.abs(value).toFixed(digits);
     return (value < 0 && Number(text) ? "−" : "") + text;
   }
-  const formatEnergy = ({ energy, fullEnergy }) => (energy === null ? "" : `${format(energy, 1)}${fullEnergy === null ? "" : ` / ${format(fullEnergy, 1)}`} кВт·год`);
+  function energyNumbers({ energy, fullEnergy }) {
+    if (energy === null) return "";
+    const digits = Math.max(energy, fullEnergy ?? 0) >= 99.95 ? 0 : 1;
+    return format(energy, digits) + (fullEnergy === null ? "" : ` / ${format(fullEnergy, digits)}`);
+  }
+  const formatEnergy = (battery) => (battery.energy === null ? "" : `${energyNumbers(battery)} кВт·год`);
   // The battery's own full energy in kWh: the chosen entity, or the only "…capac…" setting named like its True SOC sensor.
   function fullEnergyEntity(battery, states) {
     if (battery.full_energy) return battery.full_energy;
@@ -310,6 +315,7 @@
       const sum = (values) => (values.length ? values.reduce((a, b) => a + b, 0) : null);
       const voltages = list("voltage");
       const measured = batteries.filter((battery) => battery.measured);
+      const withEnergy = batteries.filter((battery) => known(battery.energy, battery.fullEnergy));
       const total = {
         voltage: voltages.length ? sum(voltages) / voltages.length : null,
         spread: voltages.length > 1 ? Math.max(...voltages) - Math.min(...voltages) : null,
@@ -317,6 +323,8 @@
         power: sum(list("power")),
         remaining: sum(list("remaining", measured)),
         capacity: sum(list("capacity", measured)),
+        energy: sum(list("energy", withEnergy)),
+        fullEnergy: sum(list("fullEnergy", withEnergy)),
       };
       total.soc = known(total.remaining) ? (total.remaining / total.capacity) * 100 : null;
       total.hours = hoursLeft(total);
@@ -441,8 +449,9 @@
       return `${cabinetPicture(batteries.length, footSources.length > 0)}<svg viewBox="0 0 480 ${height}">
         ${text(58, 86, wattsSize, totalColor, `${formatTotalWatts(total.power)} W`, "start", 700)}
         ${text(58, 110, 16, totalColor, stateText[direction(total.power)], "start", 500)}
-        ${text(424, 86, 42, levelColor(palette, total.soc), total.soc === null ? "—" : `${format(total.soc)} %`, "end", 700)}
-        ${text(424, 110, 16, "#dbe4ec", `${format(total.remaining)} / ${format(total.capacity)} Ah`, "end")}
+        ${text(424, total.energy === null ? 86 : 80, total.energy === null ? 42 : 38, levelColor(palette, total.soc), total.soc === null ? "—" : `${format(total.soc)} %`, "end", 700)}
+        ${text(424, total.energy === null ? 110 : 99, total.energy === null ? 16 : 14, "#dbe4ec", `${format(total.remaining)} / ${format(total.capacity)} Ah`, "end")}
+        ${text(424, 117, 13.5, "#fff", formatEnergy(total), "end", 500)}
         ${text(58, 140, 15, soft, goalText[direction(total.power)])}
         ${text(58, 159, 16, "#fff", formatHours(total.hours), "start", 500)}
         ${batteries.length > 1 ? text(middle, 140, 15, soft, "Різниця", "middle") + text(middle, 159, 16, "#fff", `${format(total.spread, 2)} V`, "middle", 500) : ""}
@@ -461,6 +470,8 @@
       const ring = 2 * Math.PI * 52;
       const filled = (ring * Math.min(total.soc ?? 0, 100)) / 100;
       const way = direction(total.power);
+      const ringText = (y, size, content, tone, weight = 400) =>
+        `<text x="60" y="${y}" font-size="${size}" font-weight="${weight}" text-anchor="middle" fill="var(--${tone}-text-color)">${content}</text>`;
       const figure = (value, label) => `<span class="muted"><b>${value}</b>${label}</span>`;
       const rows = batteries.map((battery) => {
         const color = levelColor(palette, battery.soc);
@@ -481,7 +492,8 @@
       const footSources = sources.slice(2);
       const long = Math.abs(total.power ?? 0) >= 9999.5;
       return `<div class="top${headSources.length ? " with-sources" : ""}"><svg class="ring" viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" fill="none" stroke="#8a98a540" stroke-width="11"/><circle cx="60" cy="60" r="52" fill="none" stroke="${filled ? levelColor(palette, total.soc) : "none"}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${filled.toFixed(1)} ${ring.toFixed(1)}" transform="rotate(-90 60 60)"/>
-          <text x="60" y="64" font-size="28" font-weight="700" text-anchor="middle" fill="var(--primary-text-color)">${total.soc === null ? "—" : `${format(total.soc)}%`}</text><text x="60" y="80" font-size="9.5" text-anchor="middle" fill="var(--secondary-text-color)">${format(total.remaining)} / ${format(total.capacity)} Ah</text></svg>
+          ${ringText(total.energy === null ? 64 : 50, 28, total.soc === null ? "—" : `${format(total.soc)}%`, "primary", 700)}${ringText(total.energy === null ? 80 : 65, 9.5, `${format(total.remaining)} / ${format(total.capacity)} Ah`, "secondary")}
+          ${total.energy === null ? "" : ringText(80, 11, energyNumbers(total), "primary", 700) + ringText(91, 9.5, "кВт·год", "secondary")}</svg>
           <div class="summary"><div class="watts${long ? " long" : ""}">${formatTotalWatts(total.power)} W</div><span class="chip" style="color:${colorOf(palette, total.power)}">${stateText[way]}</span><div class="muted">${goalText[way]}</div><div class="time">${formatHours(total.hours) || " "}</div></div>${tiles(headSources, "head", headSources.length)}</div>
         <div class="totals">${figure(`${format(total.voltage, 2)} V`, "середня напруга")}${figure(`${format(total.current, 2)} A`, "загальний струм")}${batteries.length > 1 ? figure(`${format(total.spread, 2)} V`, "різниця напруг") : ""}</div>
         ${rows}
